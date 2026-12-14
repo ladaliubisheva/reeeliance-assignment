@@ -175,7 +175,9 @@ Corrected (logged as warning):
 
 - Leading/trailing whitespace; casing of email addresses and status values.
 - Records split by a line break (CST-005): two consecutive lines with too few fields are merged
-  if the result has exactly the expected number of fields.
+  if the second line starts with an empty field (where a new record would have its ID) and the
+  result has exactly the expected number of fields. Otherwise both lines are rejected, so two
+  different broken records are never merged.
 - Timestamps without timezone are interpreted as UTC, consistent with all other timestamps in the
   sources (suffix `Z`). Date-only values are set to `00:00:00`. The source timezone is configured
   in `utils.SOURCE_TIMEZONE`.
@@ -224,6 +226,11 @@ With `--core-only`, `model.json` is identical to the reference structure in the 
   separate name fields in the source.
 - Orphan orders are rejected. With late-arriving customer data, loading and flagging them would
   be the more suitable strategy.
+- Line-break repair covers only a break at the end of a value. A break inside a value, or a
+  record split over three or more lines, is rejected (at least in part) for manual review.
+  A possible extension: classify each value by type (ID, email, date, status) and merge lines
+  only if no type occurs twice. This would allow more repairs, but depends on the ID and date
+  formats of each source, and free-text fields such as names cannot be classified reliably.
 - Rejected files contain only the records of the latest run.
 - Files are processed in memory; large volumes would require chunked processing or a distributed
   engine such as Spark.

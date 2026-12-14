@@ -92,7 +92,7 @@ def test_read_raw_csv_strips_whitespace_and_keeps_line_numbers(tmp_path):
     assert rejected == []
 
 
-def test_read_raw_csv_repairs_line_split_inside_a_field(tmp_path):
+def test_read_raw_csv_repairs_line_split_after_a_field(tmp_path):
     # Same pattern as CST-005: the name field is followed by a line break.
     path = write_raw(tmp_path, "1, Charlie Brown\n,active\n")
 
@@ -101,6 +101,29 @@ def test_read_raw_csv_repairs_line_split_inside_a_field(tmp_path):
     assert rows == [(2, {"id": "1", "name": "Charlie Brown", "status": "active"})]
     assert rejected == []
     assert joined == 1
+
+
+def test_read_raw_csv_does_not_merge_two_broken_records(tmp_path):
+    # Two different records, both broken. The field counts add up (2 + 2 - 1 = 3),
+    # but the second line starts with its own id, so it is a new record, not a continuation.
+    path = write_raw(tmp_path, "1,Ann Lee\n2,active\n")
+
+    rows, rejected, joined = read_raw_csv(path, COLUMNS)
+
+    assert rows == []
+    assert [r["values"] for r in rejected] == ["1,Ann Lee", "2,active"]
+    assert joined == 0
+
+
+def test_read_raw_csv_does_not_repair_line_split_inside_a_value(tmp_path):
+    # "Charlie" + "Brown" could only be joined by guessing (and would lose the space).
+    path = write_raw(tmp_path, "1,Charlie\nBrown,active\n")
+
+    rows, rejected, joined = read_raw_csv(path, COLUMNS)
+
+    assert rows == []
+    assert [r["line_number"] for r in rejected] == [2, 3]
+    assert joined == 0
 
 
 def test_read_raw_csv_does_not_merge_short_line_into_valid_next_line(tmp_path):

@@ -72,9 +72,13 @@ def read_raw_csv(path, expected_columns):
     - rejected: quarantine rows (see make_rejected) for lines that could not be used.
     - lines_joined: how many repairs were made (each repair turns two lines into one row).
 
-    Repair rule: if a line has too few fields, and the next line also has too few fields,
-    and joining them gives exactly the expected number of fields, they are treated as one
-    record whose text was split by a line break (e.g. CST-005 in raw_customers.csv).
+    Repair rule: if a line has too few fields, and the next line also has too few fields
+    and starts with an empty field, and joining them gives exactly the expected number of
+    fields, they are treated as one record that was split by a line break at the end of a
+    value (e.g. CST-005 in raw_customers.csv).
+    The next line must start with an empty field because every record starts with its ID:
+    a next line that starts with a value could be a new record (or the rest of a value cut
+    in the middle), so joining it would be a guess. Such lines are quarantined instead.
     """
     file_name = Path(path).name
     # "utf-8-sig" also accepts files that start with a BOM (common in Excel exports).
@@ -106,9 +110,11 @@ def read_raw_csv(path, expected_columns):
             continue
 
         next_values = lines[i + 1] if i + 1 < len(lines) else []
-        if len(values) < expected_count and 0 < len(next_values) < expected_count:
-            # The last field of this line continues in the first field of the next line.
-            merged = values[:-1] + [values[-1] + next_values[0]] + next_values[1:]
+        if (len(values) < expected_count and 0 < len(next_values) < expected_count
+                and next_values[0].strip() == ""):
+            # The line break came right after the last value of this line, so the next line
+            # is the rest of the same record. Its empty first field is dropped.
+            merged = values + next_values[1:]
             if len(merged) == expected_count:
                 logger.warning("%s: lines %d-%d were split by a line break - joined into one record",
                                file_name, line_number, line_number + 1)
