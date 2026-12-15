@@ -4,7 +4,8 @@ import logging
 
 from nameparser import parse
 
-from utils import check_primary_keys, is_valid_email, parse_timestamp, read_raw_csv
+from utils import (apply_corrections, check_primary_keys, is_valid_email, parse_timestamp,
+                   read_raw_csv)
 
 logger = logging.getLogger("contacts")
 
@@ -64,15 +65,17 @@ def transform_contact(raw):
     }
 
 
-def transform_contacts(raw_path):
+def transform_contacts(raw_path, corrections_path=None):
     """Read raw_customers.csv and return (contacts, rejected, stats).
 
+    - corrections_path: optional file with documented human corrections (see apply_corrections).
     - rejected contains the quarantined rows; the caller writes them to the rejected file.
     - stats counts rows that were neither loaded nor quarantined (needed for reconciliation).
     """
     raw_rows, rejected, lines_joined = read_raw_csv(raw_path, RAW_COLUMNS)
     raw_rows, key_rejected, duplicates_dropped = check_primary_keys(raw_rows, "cust_id")
     rejected += key_rejected
+    apply_corrections(raw_rows, corrections_path, RAW_COLUMNS, "cust_id")
 
     contacts = [transform_contact(raw) for _, raw in raw_rows]
 

@@ -1,10 +1,12 @@
 import csv
+import logging
 from datetime import timedelta, timezone
 
 import pytest
 
 import utils
-from utils import check_primary_keys, is_valid_email, parse_timestamp, read_raw_csv, write_csv
+from utils import (apply_corrections, check_primary_keys, is_valid_email, parse_timestamp,
+                   read_raw_csv, write_csv)
 
 
 # --- parse_timestamp -------------------------------------------------------
@@ -218,6 +220,85 @@ def test_conflicting_duplicates_are_all_quarantined():
         (2, "conflicting duplicate id"),
         (4, "conflicting duplicate id"),
     ]
+
+
+# --- apply_corrections -----------------------------------------------------
+
+CORRECTIONS_HEADER = "id,field,old_value,new_value,reason,decided_by,date\n"
+
+
+def correction_rows():
+    return [(2, {"id": "1", "name": "Jane", "status": "actve"}),
+            (3, {"id": "2", "name": "Bob", "status": "active"})]
+
+
+def apply(tmp_path, text, rows):
+    path = tmp_path / "corrections.csv"
+    path.write_text(CORRECTIONS_HEADER + text, encoding="utf-8")
+    return apply_corrections(rows, path, COLUMNS, "id")
+
+
+def test_matching_correction_is_applied_and_logged(tmp_path, caplog):
+    caplog.set_level(logging.INFO)  # an applied correction is logged as INFO
+    rows = correction_rows()
+    applied = apply(tmp_path, '1,status,actve,active,"typo, confirmed by sales",L. L.,2026-12-15\n',
+                    rows)
+    assert applied == 1
+    assert rows[0][1]["status"] == "active"
+    assert rows[1][1]["status"] == "active"  # other rows untouched
+    assert "typo, confirmed by sales" in caplog.text
+    assert "L. L." in caplog.text
+
+
+def test_correction_is_skipped_when_old_value_differs(tmp_path, caplog):
+    # A newer delivery already contains another value: never overwrite it blindly.
+    rows = correction_rows()
+    applied = apply(tmp_path, "2,status,inactive,active,reason,L. L.,2026-12-15\n", rows)
+    assert applied == 0
+    assert rows[1][1]["status"] == "active"
+    assert "not applied" in caplog.text
+
+
+def test_correction_for_unknown_record_is_skipped(tmp_path, caplog):
+    rows = correction_rows()
+    assert apply(tmp_path, "9,status,actve,active,reason,L. L.,2026-12-15\n", rows) == 0
+    assert "record not in this delivery" in caplog.text
+
+
+def test_missing_corrections_file_changes_nothing(tmp_path):
+    rows = correction_rows()
+    assert apply_corrections(rows, None, COLUMNS, "id") == 0
+    assert apply_corrections(rows, tmp_path / "missing.csv", COLUMNS, "id") == 0
+    assert rows == correction_rows()
+
+
+def test_header_only_template_changes_nothing(tmp_path):
+    rows = correction_rows()
+    assert apply(tmp_path, "", rows) == 0
+    assert rows == correction_rows()
+
+
+@pytest.mark.parametrize("field", ["unknown", "id"])
+def test_unknown_field_or_key_column_stops_the_run(tmp_path, field):
+    with pytest.raises(ValueError, match="cannot be corrected"):
+        apply(tmp_path, f"1,{field},actve,active,reason,L. L.,2026-12-15\n", correction_rows())
+
+
+@pytest.mark.parametrize("line", [
+    "1,status,actve,active,,L. L.,2026-12-15",     # no reason
+    "1,status,actve,active,reason,,2026-12-15",    # no decided_by
+    "1,status,actve,active,reason,L. L.,",         # no date
+])
+def test_undocumented_correction_stops_the_run(tmp_path, line):
+    with pytest.raises(ValueError, match="required"):
+        apply(tmp_path, line + "\n", correction_rows())
+
+
+def test_corrections_file_with_wrong_header_stops_the_run(tmp_path):
+    path = tmp_path / "corrections.csv"
+    path.write_text("id,field,new_value\n1,status,active\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="header must be"):
+        apply_corrections(correction_rows(), path, COLUMNS, "id")
 
 
 def test_write_csv_creates_folders_and_header(tmp_path):

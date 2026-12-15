@@ -178,3 +178,26 @@ def test_core_only_writes_no_run_history(project):
 
     assert (project / "cdm_lakehouse" / "model.json").exists()
     assert not (project / "logs" / "run_history.jsonl").exists()
+
+
+def test_correction_loads_quarantined_order_and_keeps_raw_file(project):
+    corrections = project / "data" / "corrections" / "raw_orders_corrections.csv"
+    corrections.parent.mkdir(parents=True)
+    corrections.write_text(
+        "tx_id,field,old_value,new_value,reason,decided_by,date\n"
+        "ORD-1005,customer_id,CST-999,CST-002,same client (provider email),L. L.,2026-12-15\n",
+        encoding="utf-8")
+
+    main.main(project)
+
+    orders = read_csv(project / "cdm_lakehouse" / "SalesOrder" / "SalesOrder.csv")
+    assert {"salesorderid": "ORD-1005", "customerid": "CST-002", "totalamount": "99.00",
+            "createdon": "2023-06-06T10:00:00Z"} in orders
+    assert not (project / "data" / "rejected" / "raw_orders_rejected.csv").exists()
+
+    raw = project / "data" / "raw" / "raw_orders.csv"
+    assert raw.read_bytes() == (FIXTURES / "raw_orders.csv").read_bytes()  # raw stays untouched
+
+    [run_record] = read_history(project)
+    assert run_record["counts"]["orders_quarantined"] == 0
+    assert len(run_record["inputs"]["raw_orders_corrections.csv"]["sha256"]) == 64

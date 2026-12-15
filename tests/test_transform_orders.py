@@ -115,3 +115,38 @@ def test_mock_file():
         (6, "orphan: customer 'CST-999' not among loaded contacts"),
     ]
     assert stats == {"lines_joined": 0, "duplicates_dropped": 0}
+
+
+# --- corrections (documented human decisions) -------------------------------
+
+def write_corrections(tmp_path, line):
+    path = tmp_path / "raw_orders_corrections.csv"
+    path.write_text("tx_id,field,old_value,new_value,reason,decided_by,date\n" + line + "\n",
+                    encoding="utf-8")
+    return path
+
+
+def test_correction_turns_orphan_into_loaded_order(tmp_path):
+    raw = tmp_path / "raw_orders.csv"
+    raw.write_text("tx_id,customer_id,amount_usd,tx_timestamp\n"
+                   "ORD-1,CST-099,10.00,2023-06-01T09:15:00Z\n", encoding="utf-8")
+    corrections = write_corrections(
+        tmp_path, "ORD-1,customer_id,CST-099,CST-002,same client (provider email),L. L.,2026-12-15")
+
+    orders, rejected, _ = transform_orders(raw, KNOWN_CUSTOMERS, corrections)
+
+    assert rejected == []
+    assert orders[0]["customerid"] == "CST-002"
+    assert "CST-099" in raw.read_text(encoding="utf-8")  # the raw file stays untouched
+
+
+def test_corrected_value_is_still_validated(tmp_path):
+    raw = tmp_path / "raw_orders.csv"
+    raw.write_text("tx_id,customer_id,amount_usd,tx_timestamp\n"
+                   "ORD-1,CST-001,abc,2023-06-01T09:15:00Z\n", encoding="utf-8")
+    corrections = write_corrections(tmp_path, "ORD-1,amount_usd,abc,1e3,typo,L. L.,2026-12-15")
+
+    orders, rejected, _ = transform_orders(raw, KNOWN_CUSTOMERS, corrections)
+
+    assert orders == []
+    assert rejected[0]["reason"] == "invalid amount"

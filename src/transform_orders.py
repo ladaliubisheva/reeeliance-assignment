@@ -4,7 +4,8 @@ import logging
 import re
 from decimal import Decimal
 
-from utils import check_primary_keys, make_rejected, parse_timestamp, read_raw_csv
+from utils import (apply_corrections, check_primary_keys, make_rejected, parse_timestamp,
+                   read_raw_csv)
 
 logger = logging.getLogger("orders")
 
@@ -26,17 +27,19 @@ def parse_amount(value):
     return Decimal(value)
 
 
-def transform_orders(raw_path, contact_ids):
+def transform_orders(raw_path, contact_ids, corrections_path=None):
     """Read raw_orders.csv and return (orders, rejected, stats).
 
     contact_ids is the set of contactids that were loaded; orders pointing to any other
     customer are orphans and get quarantined. Orders with an invalid amount or timestamp
     are quarantined too, because these are core fields of an order.
+    corrections_path: optional file with documented human corrections (see apply_corrections).
     stats counts rows that were neither loaded nor quarantined (needed for reconciliation).
     """
     raw_rows, rejected, lines_joined = read_raw_csv(raw_path, RAW_COLUMNS)
     raw_rows, key_rejected, duplicates_dropped = check_primary_keys(raw_rows, "tx_id")
     rejected += key_rejected
+    apply_corrections(raw_rows, corrections_path, RAW_COLUMNS, "tx_id")
 
     orders = []
     for line_number, raw in raw_rows:

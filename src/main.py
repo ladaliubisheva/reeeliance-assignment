@@ -19,6 +19,9 @@ from utils import OUTPUT_TIMESTAMP_FORMAT, REJECTED_COLUMNS, setup_logging, writ
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CUSTOMERS_FILE = "raw_customers.csv"
 ORDERS_FILE = "raw_orders.csv"
+# Documented human decisions about quarantined rows, in data/corrections/ (raw files stay untouched).
+CUSTOMER_CORRECTIONS_FILE = "raw_customers_corrections.csv"
+ORDER_CORRECTIONS_FILE = "raw_orders_corrections.csv"
 
 logger = logging.getLogger("pipeline")
 
@@ -35,16 +38,23 @@ def write_rejected(path, columns, rejected):
         path.unlink(missing_ok=True)
 
 
-def run_pipeline(raw_dir, lakehouse_dir, rejected_dir, with_extras=True, run_id=None, run_time=None):
+def run_pipeline(raw_dir, lakehouse_dir, rejected_dir, with_extras=True, run_id=None, run_time=None,
+                 corrections_dir=None):
     """Transform and write everything. Returns the record counts of the run.
 
     with_extras=False runs only what the assignment requires; otherwise run_id and run_time
-    are needed for the traceability extras.
+    are needed for the traceability extras. corrections_dir (optional) holds the corrections
+    files; corrections are core, because they decide which rows are loaded.
     """
+    customer_corrections = corrections_dir / CUSTOMER_CORRECTIONS_FILE if corrections_dir else None
+    order_corrections = corrections_dir / ORDER_CORRECTIONS_FILE if corrections_dir else None
+
     # 1. Transform (core).
-    contacts, rejected_contacts, contact_stats = transform_contacts(raw_dir / CUSTOMERS_FILE)
+    contacts, rejected_contacts, contact_stats = transform_contacts(raw_dir / CUSTOMERS_FILE,
+                                                                    customer_corrections)
     contact_ids = {contact["contactid"] for contact in contacts}
-    orders, rejected_orders, order_stats = transform_orders(raw_dir / ORDERS_FILE, contact_ids)
+    orders, rejected_orders, order_stats = transform_orders(raw_dir / ORDERS_FILE, contact_ids,
+                                                            order_corrections)
 
     manifest = build_manifest()
     rejected_columns = REJECTED_COLUMNS
@@ -81,6 +91,7 @@ def main(root=PROJECT_ROOT, with_extras=True):
     started_at = utc_now()
     run_id = started_at.replace("-", "").replace(":", "")  # e.g. 20261126T161557Z
     raw_dir = root / "data" / "raw"
+    corrections_dir = root / "data" / "corrections"
 
     log_name = f"pipeline_{run_id}.log" if with_extras else "pipeline.log"
     setup_logging(root / "logs" / log_name)
@@ -92,8 +103,11 @@ def main(root=PROJECT_ROOT, with_extras=True):
         if with_extras:  # checksums are taken before processing starts
             inputs = {name: {"sha256": extras.file_sha256(raw_dir / name)}
                       for name in [CUSTOMERS_FILE, ORDERS_FILE]}
+            for name in [CUSTOMER_CORRECTIONS_FILE, ORDER_CORRECTIONS_FILE]:
+                if (corrections_dir / name).exists():  # corrections are optional inputs
+                    inputs[name] = {"sha256": extras.file_sha256(corrections_dir / name)}
         run["counts"] = run_pipeline(raw_dir, root / "cdm_lakehouse", root / "data" / "rejected",
-                                     with_extras, run_id, started_at)
+                                     with_extras, run_id, started_at, corrections_dir)
     except (ValueError, OSError) as error:  # bad/missing input file or failed reconciliation
         logger.error("pipeline stopped: %s", error)
         run = {"status": "stopped", "error": str(error)}

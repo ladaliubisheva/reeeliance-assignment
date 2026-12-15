@@ -1,4 +1,4 @@
-"""Shared helpers: logging, CSV reading/writing, data quality checks, timestamps, emails."""
+"""Shared helpers: logging, CSV reading/writing, data quality checks, corrections, timestamps, emails."""
 
 import csv
 import io
@@ -33,6 +33,9 @@ EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 # Columns of the quarantine files in data/rejected/.
 REJECTED_COLUMNS = ["line_number", "reason", "values"]
+
+# Columns of the corrections files in data/corrections/, after the source's key column.
+CORRECTION_COLUMNS = ["field", "old_value", "new_value", "reason", "decided_by", "date"]
 
 
 def setup_logging(log_file):
@@ -168,6 +171,67 @@ def check_primary_keys(rows, key_column):
             rejected.append(make_rejected(line_number, reason, row.values()))
 
     return kept, rejected, duplicates_dropped
+
+
+def apply_corrections(rows, corrections_path, columns, key_column):
+    """Apply documented human decisions (e.g. from reviewing quarantined rows) to raw rows.
+
+    The corrections file has one decision per line:
+        <key_column>,field,old_value,new_value,reason,decided_by,date
+    The raw file itself is never changed: corrections are applied in memory, before the
+    normal checks, so a corrected value is validated like any other value.
+    - The value is changed only if it still equals old_value. Otherwise a newer delivery
+      already contains other data, so the correction is skipped with a warning.
+    - A missing file (or None) means there are no corrections.
+    - An unknown field, a correction of the key column itself, a missing reason/decided_by/date
+      or a malformed file stops the run (ValueError), like a wrong raw header.
+    rows is a list of (line_number, row_dict) with unique keys and is changed in place.
+    Returns the number of corrections applied.
+    """
+    if corrections_path is None or not Path(corrections_path).exists():
+        return 0
+    path = Path(corrections_path)
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        lines = list(csv.reader(f))
+
+    expected_columns = [key_column] + CORRECTION_COLUMNS
+    if not lines or [name.strip() for name in lines[0]] != expected_columns:
+        raise ValueError(f"{path.name}: header must be {','.join(expected_columns)}")
+
+    rows_by_key = {row[key_column]: row for _, row in rows}
+    applied = 0
+    for line_number, values in enumerate(lines[1:], start=2):
+        if not any(value.strip() for value in values):
+            continue  # blank line
+        if len(values) != len(expected_columns):
+            raise ValueError(f"{path.name}: line {line_number} has {len(values)} fields "
+                             f"instead of {len(expected_columns)}")
+        correction = clean_row(expected_columns, values)
+        key, field = correction[key_column], correction["field"]
+
+        if field not in columns or field == key_column:
+            raise ValueError(f"{path.name}: line {line_number}: field {field!r} cannot be corrected")
+        if not (correction["reason"] and correction["decided_by"] and correction["date"]):
+            raise ValueError(f"{path.name}: line {line_number}: reason, decided_by and date "
+                             "are required")
+
+        row = rows_by_key.get(key)
+        if row is None:
+            logger.warning("correction for %s %s not applied: record not in this delivery",
+                           key_column, key)
+            continue
+        if row[field] != correction["old_value"]:
+            logger.warning("correction for %s %s not applied: %s is %r, expected %r",
+                           key_column, key, field, row[field], correction["old_value"])
+            continue
+
+        row[field] = correction["new_value"]
+        applied += 1
+        logger.info("%s: %s corrected %r -> %r (%s; decided by %s on %s)", key, field,
+                    correction["old_value"], correction["new_value"], correction["reason"],
+                    correction["decided_by"], correction["date"])
+
+    return applied
 
 
 def write_csv(path, columns, rows):

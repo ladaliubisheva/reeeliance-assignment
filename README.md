@@ -40,12 +40,13 @@ src/
   transform_contacts.py   raw_customers -> Contact
   transform_orders.py     raw_orders -> SalesOrder
   manifest.py             model.json generation
-  utils.py                CSV parsing, primary key checks, timestamp and email validation
+  utils.py                CSV parsing, primary key checks, corrections, timestamp and email validation
   extras.py               plausibility checks, reconciliation, run history
 tests/                    pytest suite
   fixtures/               fixed copy of the mock data (tests never read data/raw/)
-data/raw/                 source files
+data/raw/                 source files (never modified)
 data/rejected/            rejected records
+data/corrections/         documented decisions about rejected records (header-only templates)
 cdm_lakehouse/            target data and manifest
 ```
 
@@ -149,10 +150,15 @@ flowchart LR
         Q["*_rejected.csv"]
     end
 
+    subgraph COR["data/corrections/"]
+        K["*_corrections.csv"]
+    end
+
     L["logs/<br/>pipeline_{run_id}.log<br/>run_history.jsonl"]
 
     rc --> P
     ro --> P
+    K -->|"documented decisions"| P
     P -->|"clean rows"| C
     P -->|"clean rows"| S
     P -->|"generates"| M
@@ -202,6 +208,38 @@ Further rules:
 - Amounts are parsed as `Decimal` to avoid floating-point rounding.
 - A header mismatch against the expected source schema aborts the run.
 
+## Handling rejected records
+
+Raw files are never modified: they are the record of what the source delivered. Every run
+reprocesses the complete raw files, so a rejected record is resolved in one of two ways:
+
+- **Corrected delivery:** the source sends corrected data (e.g. the missing customer CST-999).
+  The next run loads the record; no manual step is needed for the order itself.
+- **Documented decision:** a reviewer decides how to correct the record and adds the decision to
+  `data/corrections/<source>_corrections.csv`:
+
+  ```
+  tx_id,field,old_value,new_value,reason,decided_by,date
+  ORD-1005,customer_id,CST-999,CST-002,"same client, confirmed by provider",J. Doe,2026-12-15
+  ```
+
+  The pipeline applies corrections in memory after the primary key check and before all other
+  checks, so a corrected value is validated like any other value. Each applied correction is
+  logged with its reason, author and date; with extras, the corrections files are fingerprinted
+  in the run history like the raw files.
+
+Correction rules:
+
+- A correction is applied only if the raw value still equals `old_value`. If a later delivery
+  contains a different value, the correction is skipped with a warning instead of overwriting it.
+- A correction for a record that is not in the delivery is skipped with a warning.
+- An unknown field, a change to the primary key column, or a missing `reason`, `decided_by` or
+  `date` aborts the run.
+- Corrections are part of the core pipeline (they decide which records are loaded) and also apply
+  with `--core-only`. The repository ships header-only templates, so the mock data results are
+  unchanged.
+- To undo a decision, delete its line and run the pipeline again.
+
 ## Extras
 
 The following features exceed the scope of the assignment. They are implemented in
@@ -215,7 +253,8 @@ records are loaded.
   `raw records = loaded + rejected + merged + deduplicated`. Raw records are counted independently
   of the transformation logic. On mismatch, the run aborts before any output is written.
 - **Run history and lineage:** each run is assigned a run ID. `logs/run_history.jsonl` stores one
-  entry per run, with the status, the record counts and the SHA-256 checksum of each input file.
+  entry per run, with the status, the record counts and the SHA-256 checksum of each input file
+  (including corrections files).
   `model.json` is extended with the standard fields `modifiedTime`, `refreshTime` and a run ID
   annotation.
 
@@ -233,5 +272,8 @@ With `--core-only`, `model.json` is identical to the reference structure in the 
   only if no type occurs twice. This would allow more repairs, but depends on the ID and date
   formats of each source, and free-text fields such as names cannot be classified reliably.
 - Rejected files contain only the records of the latest run.
+- Corrections identify records by their primary key, so records with an empty or conflicting
+  primary key, or lines that could not be parsed, cannot be corrected this way. They have to be
+  fixed in a new delivery.
 - Files are processed in memory; large volumes would require chunked processing or a distributed
   engine such as Spark.
