@@ -43,6 +43,7 @@ src/
   utils.py                CSV parsing, primary key checks, timestamp and email validation
   extras.py               plausibility checks, reconciliation, run history
 tests/                    pytest suite
+  fixtures/               fixed copy of the mock data (tests never read data/raw/)
 data/raw/                 source files
 data/rejected/            rejected records
 cdm_lakehouse/            target data and manifest

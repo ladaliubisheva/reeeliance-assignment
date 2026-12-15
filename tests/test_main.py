@@ -13,7 +13,7 @@ from main import run_pipeline
 from manifest import build_manifest
 from utils import check_primary_keys
 
-RAW_DIR = Path(__file__).parent.parent / "data" / "raw"
+FIXTURES = Path(__file__).parent / "fixtures"  # fixed copy of the mock data, never the input folder
 RUN_ID = "20260101T000000Z"
 RUN_TIME = "2026-01-01T00:00:00Z"
 
@@ -28,7 +28,7 @@ def read_manifest(tmp_path):
 
 
 def run(tmp_path, with_extras=True):
-    return run_pipeline(RAW_DIR, tmp_path / "cdm_lakehouse", tmp_path / "rejected",
+    return run_pipeline(FIXTURES, tmp_path / "cdm_lakehouse", tmp_path / "rejected",
                         with_extras, RUN_ID, RUN_TIME)
 
 
@@ -120,7 +120,7 @@ def test_core_only_does_not_reconcile(tmp_path, monkeypatch):
 def project(tmp_path, monkeypatch):
     """A temporary project folder with a copy of the mock data. Logging setup is skipped
     so the tests don't leave log handlers attached to temporary files."""
-    shutil.copytree(RAW_DIR, tmp_path / "data" / "raw")
+    shutil.copytree(FIXTURES, tmp_path / "data" / "raw")
     monkeypatch.setattr(main, "setup_logging", lambda log_file: None)
     return tmp_path
 

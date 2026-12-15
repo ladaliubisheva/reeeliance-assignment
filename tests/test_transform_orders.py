@@ -5,7 +5,7 @@ import pytest
 
 from transform_orders import parse_amount, transform_orders
 
-RAW_ORDERS = Path(__file__).parent.parent / "data" / "raw" / "raw_orders.csv"
+RAW_ORDERS = Path(__file__).parent / "fixtures" / "raw_orders.csv"  # fixed copy of the mock data
 KNOWN_CUSTOMERS = {"CST-001", "CST-002"}
 
 

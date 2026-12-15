@@ -4,7 +4,7 @@ import pytest
 
 from transform_contacts import split_name, transform_contact, transform_contacts
 
-RAW_CUSTOMERS = Path(__file__).parent.parent / "data" / "raw" / "raw_customers.csv"
+RAW_CUSTOMERS = Path(__file__).parent / "fixtures" / "raw_customers.csv"  # fixed copy of the mock data
 
 
 def raw_row(**overrides):
