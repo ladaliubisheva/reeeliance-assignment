@@ -173,14 +173,18 @@ flowchart LR
 ## Data quality rules
 
 Issues that can be resolved deterministically, without inferring missing information, are
-corrected and logged as warnings. Invalid values in non-essential attributes (email, status,
+corrected automatically. A warning is logged whenever an assumption was made or a value was
+removed; pure formatting fixes are not logged. Invalid values in non-essential attributes (email, status,
 contact `createdon`) are set to null and the record is loaded. Records with an invalid key or an
 invalid essential attribute (order amount, order timestamp) are excluded from the target and
 written to `data/rejected/` for manual review.
 
-Corrected (logged as warning):
+Corrected without a warning (formatting only, no information lost):
 
 - Leading/trailing whitespace; casing of email addresses and status values.
+
+Corrected (logged as warning):
+
 - Records split by a line break (CST-005): two consecutive lines with too few fields are merged
   if the second line starts with an empty field (where a new record would have its ID) and the
   result has exactly the expected number of fields. Otherwise both lines are rejected, so two
